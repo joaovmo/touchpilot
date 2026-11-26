@@ -22,7 +22,20 @@ struct GlassCard<Content: View>: View {
         }
         .padding(18)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .glassEffect(.regular, in: .rect(cornerRadius: 22))
+        .glassBackground(cornerRadius: 22)
+    }
+}
+
+extension View {
+    /// Draws Liquid Glass behind the content instead of applying it to the content itself.
+    /// `glassEffect` captures the view it modifies to render it into the glass, which stops
+    /// buttons and switches inside it from receiving clicks; a background layer keeps them interactive.
+    func glassBackground(_ glass: Glass = .regular, cornerRadius: CGFloat) -> some View {
+        background {
+            Color.clear
+                .glassEffect(glass, in: .rect(cornerRadius: cornerRadius))
+                .allowsHitTesting(false)
+        }
     }
 }
 

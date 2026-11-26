@@ -1,6 +1,7 @@
 import AppKit
 import ApplicationServices
 import Observation
+import OSLog
 import ServiceManagement
 
 /// A recognized tap, shown as live feedback in the interface.
@@ -50,6 +51,8 @@ final class MouseController {
     }
 
     @ObservationIgnored private let defaults = UserDefaults.standard
+    /// Diagnostics, readable with: log show --predicate 'subsystem == "io.github.joaovmo.TouchPilot"'
+    @ObservationIgnored private let log = Logger(subsystem: "io.github.joaovmo.TouchPilot", category: "taps")
     @ObservationIgnored private var lastPhysicalClick: TimeInterval = 0
     @ObservationIgnored private var monitorTask: Task<Void, Never>?
     @ObservationIgnored private var touchObservers = 0
@@ -82,6 +85,7 @@ final class MouseController {
     // MARK: Lifecycle
 
     private func start() {
+        log.notice("launch: accessibility=\(AXIsProcessTrusted(), privacy: .public) postEvents=\(CGPreflightPostEventAccess(), privacy: .public)")
         pushConfiguration()
         TouchEngine.shared.onTap = { [weak self] fingers, start in
             self?.handleTap(fingers: fingers, startedAt: start)
@@ -188,10 +192,15 @@ final class MouseController {
         // press, so the window reaches back before the contact started.
         Task { @MainActor in
             try? await Task.sleep(for: .milliseconds(40))
+            let sinceClick = start - lastPhysicalClick
             guard NSEvent.pressedMouseButtons == 0,
-                  lastPhysicalClick < start - Self.physicalClickWindow else { return }
+                  lastPhysicalClick < start - Self.physicalClickWindow else {
+                log.notice("tap \(fingers, privacy: .public) fingers skipped: physical click \(sinceClick, format: .fixed(precision: 3), privacy: .public)s before touch, buttons=\(NSEvent.pressedMouseButtons, privacy: .public)")
+                return
+            }
             let action = action(forFingers: fingers)
             guard action != .none else { return }
+            log.notice("tap \(fingers, privacy: .public) fingers -> \(action.rawValue, privacy: .public), accessibility=\(AXIsProcessTrusted(), privacy: .public) postEvents=\(CGPreflightPostEventAccess(), privacy: .public)")
             ClickPoster.perform(action)
             lastGesture = RecognizedGesture(fingers: fingers, action: action, date: .now)
             totalTaps += 1
@@ -214,7 +223,12 @@ final class MouseController {
     }
 
     private func recordPhysicalClick(_ event: NSEvent) {
-        guard event.cgEvent?.getIntegerValueField(.eventSourceUserData) != ClickPoster.eventMarker else { return }
+        guard event.cgEvent?.getIntegerValueField(.eventSourceUserData) != ClickPoster.eventMarker else {
+            // Seeing our own event here proves the system delivered the synthetic click.
+            log.notice("synthetic click delivered (type \(event.type.rawValue, privacy: .public))")
+            return
+        }
+        log.notice("physical button event type \(event.type.rawValue, privacy: .public)")
         lastPhysicalClick = max(lastPhysicalClick, ProcessInfo.processInfo.systemUptime)
     }
 

@@ -9,21 +9,19 @@ struct ContentView: View {
             GlassBackdrop()
 
             ScrollView {
-                GlassEffectContainer(spacing: 8) {
-                    VStack(spacing: 16) {
-                        header
-                        if !controller.hasAccessibility {
-                            accessibilityBanner
-                        }
-                        HStack(alignment: .top, spacing: 16) {
-                            liveCard
-                            gesturesCard
-                        }
-                        sensitivityCard
-                        generalCard
+                VStack(spacing: 16) {
+                    header
+                    if !controller.hasAccessibility {
+                        accessibilityBanner
                     }
-                    .padding(24)
+                    HStack(alignment: .top, spacing: 16) {
+                        liveCard
+                        gesturesCard
+                    }
+                    sensitivityCard
+                    generalCard
                 }
+                .padding(24)
             }
         }
         .frame(minWidth: 720, minHeight: 640)
@@ -53,7 +51,7 @@ struct ContentView: View {
                 .controlSize(.large)
         }
         .padding(18)
-        .glassEffect(.regular, in: .rect(cornerRadius: 26))
+        .glassBackground(cornerRadius: 26)
     }
 
     @ViewBuilder
@@ -89,7 +87,7 @@ struct ContentView: View {
                 .tint(.orange)
         }
         .padding(18)
-        .glassEffect(.regular.tint(.orange.opacity(0.15)), in: .rect(cornerRadius: 22))
+        .glassBackground(.regular.tint(.orange.opacity(0.15)), cornerRadius: 22)
         .transition(.opacity.combined(with: .scale(scale: 0.97)))
     }
 
