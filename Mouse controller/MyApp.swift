@@ -34,11 +34,22 @@ import SwiftUI
 struct MainWindow: ViewModifier {
     static let id = "main"
 
+    /// SwiftUI derives the window identifier from the scene id (for example "main-AppWindow-1").
+    static var window: NSWindow? {
+        NSApp.windows.first { $0.identifier?.rawValue.hasPrefix(id) == true }
+            ?? NSApp.windows.first { $0.canBecomeMain }
+    }
+
     func body(content: Content) -> some View {
         content
             .onAppear {
                 NSApp.setActivationPolicy(.regular)
-                NSApp.activate()
+                // The policy change only takes effect on the next run loop pass; activating and
+                // making the window key before that leaves it inactive and ignoring clicks.
+                DispatchQueue.main.async {
+                    NSApp.activate()
+                    Self.window?.makeKeyAndOrderFront(nil)
+                }
             }
             .onDisappear {
                 NSApp.setActivationPolicy(.accessory)
@@ -59,7 +70,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // When started at login, stay quietly in the menu bar instead of opening the window.
         guard launchedAsLoginItem else { return }
         DispatchQueue.main.async {
-            NSApp.windows.filter { $0.identifier?.rawValue == MainWindow.id }.forEach { $0.close() }
+            MainWindow.window?.close()
             NSApp.setActivationPolicy(.accessory)
         }
     }

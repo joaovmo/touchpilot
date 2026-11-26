@@ -184,9 +184,12 @@ final class MouseController {
         guard isEnabled else { return }
         // Wait briefly so a physical click that happened during the touch is seen first,
         // then skip the tap: the user pressed the button and doesn't need a second click.
+        // Pressing the mouse shell can make the sensor report the finger again just after the
+        // press, so the window reaches back before the contact started.
         Task { @MainActor in
-            try? await Task.sleep(for: .milliseconds(30))
-            guard lastPhysicalClick < start - 0.05 else { return }
+            try? await Task.sleep(for: .milliseconds(40))
+            guard NSEvent.pressedMouseButtons == 0,
+                  lastPhysicalClick < start - Self.physicalClickWindow else { return }
             let action = action(forFingers: fingers)
             guard action != .none else { return }
             ClickPoster.perform(action)
@@ -195,17 +198,24 @@ final class MouseController {
         }
     }
 
+    /// Taps starting this soon after a physical button press or release are treated as part of it.
+    private static let physicalClickWindow: TimeInterval = 0.3
+
     private func monitorPhysicalClicks() {
-        NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown]) { [weak self] event in
-            guard event.cgEvent?.getIntegerValueField(.eventSourceUserData) != ClickPoster.eventMarker else { return }
-            self?.lastPhysicalClick = ProcessInfo.processInfo.systemUptime
+        // Both presses and releases count, so a slow physical click is covered from start to end.
+        let buttons: NSEvent.EventTypeMask = [.leftMouseDown, .leftMouseUp, .rightMouseDown, .rightMouseUp, .otherMouseDown, .otherMouseUp]
+        NSEvent.addGlobalMonitorForEvents(matching: buttons) { [weak self] event in
+            self?.recordPhysicalClick(event)
         }
-        NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown]) { [weak self] event in
-            if event.cgEvent?.getIntegerValueField(.eventSourceUserData) != ClickPoster.eventMarker {
-                self?.lastPhysicalClick = ProcessInfo.processInfo.systemUptime
-            }
+        NSEvent.addLocalMonitorForEvents(matching: buttons) { [weak self] event in
+            self?.recordPhysicalClick(event)
             return event
         }
+    }
+
+    private func recordPhysicalClick(_ event: NSEvent) {
+        guard event.cgEvent?.getIntegerValueField(.eventSourceUserData) != ClickPoster.eventMarker else { return }
+        lastPhysicalClick = max(lastPhysicalClick, ProcessInfo.processInfo.systemUptime)
     }
 
     // MARK: Helpers
