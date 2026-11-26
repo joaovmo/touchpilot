@@ -53,7 +53,6 @@ final class MouseController {
     @ObservationIgnored private let defaults = UserDefaults.standard
     /// Diagnostics, readable with: log show --predicate 'subsystem == "io.github.joaovmo.TouchPilot"'
     @ObservationIgnored private let log = Logger(subsystem: "io.github.joaovmo.TouchPilot", category: "taps")
-    @ObservationIgnored private var lastPhysicalClick: TimeInterval = 0
     @ObservationIgnored private var monitorTask: Task<Void, Never>?
     @ObservationIgnored private var touchObservers = 0
 
@@ -94,7 +93,6 @@ final class MouseController {
             self?.liveTouches = points
         }
         reconnect()
-        monitorPhysicalClicks()
 
         if !hasAccessibility {
             requestAccessibility()
@@ -186,16 +184,12 @@ final class MouseController {
 
     private func handleTap(fingers: Int, startedAt start: TimeInterval) {
         guard isEnabled else { return }
-        // Wait briefly so a physical click that happened during the touch is seen first,
-        // then skip the tap: the user pressed the button and doesn't need a second click.
-        // Pressing the mouse shell can make the sensor report the finger again just after the
-        // press, so the window reaches back before the contact started.
+        // The touch engine already drops taps made while pressing the physical button; this
+        // catches a press that started between the last touch frame and now.
         Task { @MainActor in
             try? await Task.sleep(for: .milliseconds(40))
-            let sinceClick = start - lastPhysicalClick
-            guard NSEvent.pressedMouseButtons == 0,
-                  lastPhysicalClick < start - Self.physicalClickWindow else {
-                log.notice("tap \(fingers, privacy: .public) fingers skipped: physical click \(sinceClick, format: .fixed(precision: 3), privacy: .public)s before touch, buttons=\(NSEvent.pressedMouseButtons, privacy: .public)")
+            guard !TouchEngine.isPhysicalButtonDown() else {
+                log.notice("tap \(fingers, privacy: .public) fingers skipped: physical button held")
                 return
             }
             let action = action(forFingers: fingers)
@@ -205,31 +199,6 @@ final class MouseController {
             lastGesture = RecognizedGesture(fingers: fingers, action: action, date: .now)
             totalTaps += 1
         }
-    }
-
-    /// Taps starting this soon after a physical button press or release are treated as part of it.
-    private static let physicalClickWindow: TimeInterval = 0.3
-
-    private func monitorPhysicalClicks() {
-        // Both presses and releases count, so a slow physical click is covered from start to end.
-        let buttons: NSEvent.EventTypeMask = [.leftMouseDown, .leftMouseUp, .rightMouseDown, .rightMouseUp, .otherMouseDown, .otherMouseUp]
-        NSEvent.addGlobalMonitorForEvents(matching: buttons) { [weak self] event in
-            self?.recordPhysicalClick(event)
-        }
-        NSEvent.addLocalMonitorForEvents(matching: buttons) { [weak self] event in
-            self?.recordPhysicalClick(event)
-            return event
-        }
-    }
-
-    private func recordPhysicalClick(_ event: NSEvent) {
-        guard event.cgEvent?.getIntegerValueField(.eventSourceUserData) != ClickPoster.eventMarker else {
-            // Seeing our own event here proves the system delivered the synthetic click.
-            log.notice("synthetic click delivered (type \(event.type.rawValue, privacy: .public))")
-            return
-        }
-        log.notice("physical button event type \(event.type.rawValue, privacy: .public)")
-        lastPhysicalClick = max(lastPhysicalClick, ProcessInfo.processInfo.systemUptime)
     }
 
     // MARK: Helpers

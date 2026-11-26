@@ -1,3 +1,4 @@
+import CoreGraphics
 import Foundation
 
 // MARK: - MultitouchSupport bridging
@@ -122,6 +123,18 @@ nonisolated final class TouchEngine: @unchecked Sendable {
     private var contacts: [Int32: Contact] = [:]
     /// Start times of quick contacts that ended and belong to the tap being assembled.
     private var pendingTaps: [TimeInterval] = []
+    /// Last time a physical mouse button was seen held down.
+    private var lastButtonPress: TimeInterval = -.infinity
+
+    /// Touches starting this soon after a physical press belong to that click, not to a tap:
+    /// pressing the shell can make the sensor report the finger again just after the press.
+    private static let physicalClickWindow: TimeInterval = 0.3
+
+    /// Reads the hardware button state directly. Watching click events with a global NSEvent
+    /// monitor instead stops this app's own windows from receiving clicks.
+    static func isPhysicalButtonDown() -> Bool {
+        [CGMouseButton.left, .right, .center].contains { CGEventSource.buttonState(.hidSystemState, button: $0) }
+    }
 
     private static let callback: MTContactCallback = { _, touches, count, _, _ in
         TouchEngine.shared.handle(touches: touches, count: Int(count))
@@ -162,6 +175,7 @@ nonisolated final class TouchEngine: @unchecked Sendable {
             deviceStorage = nil
             contacts = [:]
             pendingTaps = []
+            lastButtonPress = -.infinity
             return current
         }
         current.forEach { MultitouchSupport.stop($0, callback: Self.callback) }
@@ -173,6 +187,7 @@ nonisolated final class TouchEngine: @unchecked Sendable {
             UnsafeBufferPointer(start: pointer.assumingMemoryBound(to: MTTouch.self), count: count).filter { (3...4).contains($0.state) }
         } ?? []
         let now = ProcessInfo.processInfo.systemUptime
+        let buttonDown = Self.isPhysicalButtonDown()
 
         var tap: (fingers: Int, start: TimeInterval)?
         var livePositions: [CGPoint]?
@@ -182,6 +197,10 @@ nonisolated final class TouchEngine: @unchecked Sendable {
                 lastTouchCount = active.count
                 lastTouchPublish = now
                 livePositions = active.map { CGPoint(x: CGFloat($0.normalized.position.x), y: CGFloat($0.normalized.position.y)) }
+            }
+
+            if buttonDown {
+                lastButtonPress = now
             }
 
             // Track every finger on the surface and how far it has moved.
@@ -226,6 +245,8 @@ nonisolated final class TouchEngine: @unchecked Sendable {
     }
 
     private func isTapCandidate(_ contact: Contact, now: TimeInterval) -> Bool {
-        now - contact.start <= configuration.maxTapDuration && contact.maxDistance <= configuration.maxMovement
+        now - contact.start <= configuration.maxTapDuration
+            && contact.maxDistance <= configuration.maxMovement
+            && lastButtonPress < contact.start - Self.physicalClickWindow
     }
 }
